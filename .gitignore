@@ -1,0 +1,4 @@
+/.vscode
+# Identifiants MQTT : jamais dans le dépôt
+.env
+*.env
