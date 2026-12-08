@@ -124,22 +124,26 @@ done
 ##################################################################
 # Lecture de « plcstat -t »
 # Colonnes : P/L NET TEI MAC BDA TX RX CHIPSET FIRMWARE
+# NET vaut « CCO » pour la prise qui coordonne le réseau CPL ;
+# BDA est l'adresse MAC du dernier appareil vu derrière la prise ;
 # CHIPSET et FIRMWARE manquent si une prise ne répond pas à la
 # demande de version ; TX et RX valent « n/a » pour la prise locale.
 # Remplit les tableaux S_* indexés par adresse MAC.
 ##################################################################
-declare -A S_ROLE=() S_TX=() S_RX=() S_CHIPSET=() S_FIRMWARE=()
+declare -A S_ROLE=() S_NET=() S_BDA=() S_TX=() S_RX=() S_CHIPSET=() S_FIRMWARE=()
 LOCAL_MAC=""
 SCAN_ERROR=""
 
 scan() {
-    local out role mac tx rx chipset firmware
-    S_ROLE=() S_TX=() S_RX=() S_CHIPSET=() S_FIRMWARE=()
+    local out role mac net bda tx rx chipset firmware
+    S_ROLE=() S_NET=() S_BDA=() S_TX=() S_RX=() S_CHIPSET=() S_FIRMWARE=()
     LOCAL_MAC=""
     SCAN_ERROR=""
     out="$("${PLCSTAT}" -t -i "${PLC_INTERFACE}" 2>&1)"
-    while read -r role mac tx rx chipset firmware; do
+    while read -r role mac net bda tx rx chipset firmware; do
         S_ROLE["${mac}"]="${role}"
+        S_NET["${mac}"]="${net}"
+        S_BDA["${mac}"]="${bda}"
         S_TX["${mac}"]="${tx}"
         S_RX["${mac}"]="${rx}"
         S_CHIPSET["${mac}"]="${chipset}"
@@ -148,7 +152,7 @@ scan() {
     done < <(awk '$1 == "LOC" || $1 == "REM" {
                   fw = ""
                   for (i = 9; i <= NF; i++) fw = fw (i > 9 ? " " : "") $i
-                  print $1, toupper($4), $6, $7, ($8 == "" ? "-" : $8), (fw == "" ? "-" : fw)
+                  print $1, toupper($4), $2, toupper($5), $6, $7, ($8 == "" ? "-" : $8), (fw == "" ? "-" : fw)
               }' <<< "${out}")
     if [[ -z "${LOCAL_MAC}" ]]; then
         SCAN_ERROR="no answer from the local powerline adapter on ${PLC_INTERFACE}"
@@ -239,6 +243,76 @@ needs_discovery() {
 }
 
 ##################################################################
+# Vue d'ensemble du réseau CPL (topic <MQTT_TOPIC>/network)
+# Compare les prises détectées par plcstat à celles de PLC_DEVICES :
+#   detected : prises présentes sur le réseau CPL
+#   expected : prises déclarées dans PLC_DEVICES
+#   adapters : détail de chaque prise détectée
+#   unknown  : prises détectées mais absentes de PLC_DEVICES
+#   missing  : prises de PLC_DEVICES non détectées
+##################################################################
+NETWORK_ANNOUNCED=""
+
+# publish_network_discovery : appareil « Réseau CPL » et ses 3 capteurs
+publish_network_discovery() {
+    local device topic="${MQTT_TOPIC}/network" failed=0
+
+    device="$(jq -nc --arg manufacturer "${PLC_MANUFACTURER}" \
+        '{identifiers: ["plc2mqtt_network"], name: "Réseau CPL", model: "plc2mqtt"}
+         + (if $manufacturer != "" then {manufacturer: $manufacturer} else {} end)')"
+
+    # objet;nom;état (modèle Home Assistant);attributs;icône
+    while IFS=';' read -r object name value attributes icon; do
+        publish "${HA_DISCOVERY_PREFIX}/sensor/plc2mqtt_network/${object}/config" "$(jq -nc \
+            --arg name "${name}" --arg uid "plc2mqtt_network_${object}" --arg topic "${topic}" \
+            --arg value "{{ ${value} }}" --arg attributes "{{ ${attributes} | tojson }}" \
+            --arg icon "${icon}" --argjson dev "${device}" --argjson exp "${EXPIRE_AFTER}" \
+            '{name: $name, unique_id: $uid, state_topic: $topic, value_template: $value,
+              json_attributes_topic: $topic, json_attributes_template: $attributes,
+              state_class: "measurement", icon: $icon, expire_after: $exp, device: $dev}')" -r || failed=1
+    done <<'DISCOVERY'
+detected;Prises détectées;value_json.detected;{'expected': value_json.expected, 'adapters': value_json.adapters};mdi:power-socket-eu
+unknown;Prises inconnues;value_json.unknown | count;{'adapters': value_json.unknown};mdi:help-network
+missing;Prises absentes;value_json.missing | count;{'adapters': value_json.missing};mdi:lan-disconnect
+DISCOVERY
+
+    (( failed == 0 )) && NETWORK_ANNOUNCED=1
+    return "${failed}"
+}
+
+# network_json : résumé JSON du dernier scan
+network_json() {
+    local mac adapters missing
+    adapters="$(
+        for mac in "${!S_ROLE[@]}"; do
+            jq -nc --arg mac "${mac}" --arg name "${NAME[${mac}]:-}" \
+                --arg role "$(kind_of "${mac}")" --arg net "${S_NET[${mac}]}" \
+                --arg bda "${S_BDA[${mac}]}" --arg tx "${S_TX[${mac}]}" --arg rx "${S_RX[${mac}]}" \
+                --arg chipset "${S_CHIPSET[${mac}]}" --arg firmware "${S_FIRMWARE[${mac}]}" \
+                '{mac: $mac,
+                  name: (if $name == "" then null else $name end),
+                  role: $role,
+                  coordinator: ($net == "CCO"),
+                  bridged_mac: (if $bda == "" or $bda == "FF:FF:FF:FF:FF:FF" then null else $bda end),
+                  tx: (($tx | tonumber?) // null),
+                  rx: (($rx | tonumber?) // null),
+                  chipset: (if $chipset == "-" then null else $chipset end),
+                  firmware: (if $firmware == "-" then null else $firmware end)}'
+        done | jq -sc 'sort_by(.mac)'
+    )"
+    missing="$(
+        for mac in "${!NAME[@]}"; do
+            [[ -n "${S_ROLE[${mac}]:-}" ]] && continue
+            jq -nc --arg mac "${mac}" --arg name "${NAME[${mac}]}" '{mac: $mac, name: $name}'
+        done | jq -sc 'sort_by(.mac)'
+    )"
+    jq -nc --argjson adapters "${adapters}" --argjson missing "${missing}" \
+        --argjson expected "${#NAME[@]}" \
+        '{detected: ($adapters | length), expected: $expected, adapters: $adapters,
+          unknown: [$adapters[] | select(.name == null)], missing: $missing}'
+}
+
+##################################################################
 # Un cycle de lecture et de publication
 ##################################################################
 declare -A PREVIOUS=() UNKNOWN_LOGGED=()
@@ -264,7 +338,12 @@ run_once() {
     if (( now - LAST_DISCOVERY >= DISCOVERY_REFRESH )); then
         ANNOUNCED_KIND=()
         ANNOUNCED_FIRMWARE=()
+        NETWORK_ANNOUNCED=""
         LAST_DISCOVERY="${now}"
+    fi
+
+    if [[ "${HA_DISCOVERY}" == "true" && -z "${NETWORK_ANNOUNCED}" ]]; then
+        publish_network_discovery || failed=1
     fi
 
     for mac in "${!NAME[@]}"; do
@@ -315,6 +394,7 @@ run_once() {
     done
 
     publish "${MQTT_TOPIC}/connected" "${present}" || failed=1
+    publish "${MQTT_TOPIC}/network" "$(network_json)" || failed=1
     publish "${MQTT_TOPIC}/status" "ok" || failed=1
     publish "${MQTT_TOPIC}/error" "" || failed=1
     publish "${MQTT_TOPIC}/last_run" "$(date -Iseconds)" || failed=1

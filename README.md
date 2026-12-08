@@ -8,6 +8,10 @@ powerline network and its average transmit and receive rates. Home Assistant
 automatically creates one device per adapter, with a connectivity sensor and
 two data rate sensors.
 
+It also compares the adapters found on the powerline network with the list of
+known adapters: a new adapter, or a known adapter that disappeared, shows up in
+Home Assistant with its MAC address.
+
 ## How it works
 
 The container runs `plcstat -t` from Qualcomm
@@ -72,9 +76,38 @@ All topics are published under `MQTT_TOPIC` (default `plc2mqtt`):
     <adapter>/tx       average transmit rate (Mbit/s), '0' when absent
     <adapter>/rx       average receive rate (Mbit/s), '0' when absent
     connected          number of listed adapters present
+    network            JSON summary of the powerline network (see below)
     status             'ok' or 'error'
     error              error message ('' when the last cycle succeeded)
     last_run           date of the last cycle
+
+The `network` topic compares the adapters answering `plcstat` with
+`PLC_DEVICES`:
+
+    {
+      "detected": 6,              adapters found on the powerline network
+      "expected": 7,              adapters listed in PLC_DEVICES
+      "adapters": [ ... ],        every adapter found (see below)
+      "unknown": [ ... ],         adapters found but not listed in PLC_DEVICES
+      "missing": [               adapters listed in PLC_DEVICES but not found
+        {"mac": "30:D3:2D:00:00:07", "name": "Office"}
+      ]
+    }
+
+Each adapter found is described as:
+
+    {
+      "mac": "30:D3:2D:A2:32:F6",
+      "name": "Office",            null when not listed in PLC_DEVICES
+      "role": "remote",            'local' for the adapter connected to the host
+      "coordinator": false,        true for the central coordinator (CCO)
+      "bridged_mac": "00:06:78:3D:93:9C",  last device seen behind the adapter
+      "tx": 299, "rx": 175,        Mbit/s, null for the local adapter
+      "chipset": "QCA7420", "firmware": "MAC-QCA7420-1.3.0.2134-..."
+    }
+
+`bridged_mac` helps to locate a new adapter: it is the MAC address of the
+device plugged behind it.
 
 ## Home Assistant
 
@@ -84,6 +117,15 @@ with:
 - a connectivity binary sensor;
 - `Débit émis` and `Débit reçu` data rate sensors (Mbit/s), except for the
   local adapter.
+
+A `Réseau CPL` device is also created, with three sensors whose `adapters`
+attribute lists the adapters concerned:
+
+- `Prises détectées`: number of adapters found (`detected`), with the expected
+  number as `expected` attribute;
+- `Prises inconnues`: number of adapters found but not listed in
+  `PLC_DEVICES` (`unknown`): add them to `PLC_DEVICES` to track them;
+- `Prises absentes`: number of listed adapters not found (`missing`).
 
 The unique IDs are based on the MAC address (`plc_<MAC>_presence`,
 `plc_<MAC>_tx`, `plc_<MAC>_rx`): renaming an adapter in `PLC_DEVICES` keeps its

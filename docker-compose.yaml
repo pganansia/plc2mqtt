@@ -17,18 +17,23 @@ services:
     tmpfs:
       - /run
     environment:
-      PLC_INTERFACE: eth0
-      PLC_MANUFACTURER: ""
+      - DISCOVERY_REFRESH=3600
+      - HA_DISCOVERY=true
+      - HA_DISCOVERY_PREFIX=homeassistant
+      - INTERVAL=60
+      - MQTT_HOST=${MQTT_HOST}
+      - MQTT_USER=${MQTT_USER}
+      - MQTT_PASS=${MQTT_PASS}
+      - MQTT_PORT=${MQTT_PORT}
+      - MQTT_ID=plc2mqtt
+      - MQTT_TOPIC=plc2mqtt
+      - MQTT_OPTIONS="-r"
+      - PLC_INTERFACE=en0p21f6
+      - PLC_MANUFACTURER=
       # Adresse MAC de chaque prise = nom affiché dans Home Assistant
-      PLC_DEVICES: >-
-        00:11:22:33:44:01=Living room,
-        00:11:22:33:44:02=Office,
-        00:11:22:33:44:03=Bedroom
-      INTERVAL: "60"
-      MQTT_HOST: ${MQTT_HOST}
-      MQTT_USER: ${MQTT_USER}
-      MQTT_PASS: ${MQTT_PASS}
-      MQTT_ID: plc2mqtt
-      MQTT_TOPIC: plc2mqtt
-      MQTT_OPTIONS: "-r"
+      - PLC_DEVICES=
+          00:11:22:33:44:01=Living room,
+          00:11:22:33:44:02=Office,
+          00:11:22:33:44:03=Bedroom
+      - TZ=Europe/Paris
     restart: unless-stopped
