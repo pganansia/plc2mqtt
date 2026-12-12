@@ -38,7 +38,7 @@ LABEL org.opencontainers.image.authors="Pierre Ganansia" \
 # sécurité publiés par Alpine depuis la création de l'étiquette alpine:3.24.x
 # hadolint ignore=DL3017,DL3018
 RUN apk upgrade --no-cache \
-    && apk add --no-cache bash jq mosquitto-clients tzdata
+    && apk add --no-cache bash jq mosquitto-clients tzdata vim
 
 COPY --from=build /src/plc/plcstat /usr/local/bin/plcstat
 COPY --chmod=755 plc2mqtt.sh /app/plc2mqtt.sh

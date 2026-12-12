@@ -17,23 +17,21 @@ services:
     tmpfs:
       - /run
     environment:
-      - DISCOVERY_REFRESH=3600
-      - HA_DISCOVERY=true
-      - HA_DISCOVERY_PREFIX=homeassistant
+      - PLC_INTERFACE=eth0
+      - PLC_MANUFACTURER=
+      # Prises suivies : adresse MAC de chaque prise = nom affiché dans
+      # Home Assistant, séparées par des virgules, par exemple :
+      - PLC_DEVICES=30:D3:2D:00:00:01=Salon,30:D3:2D:00:00:02=Bureau
+      # Laissée vide au premier lancement : les prises détectées sont
+      # seulement listées dans le journal (docker logs plc2mqtt) et dans
+      # le capteur « Prises inconnues » de l'appareil « Réseau CPL »,
+      # sans créer d'appareil par prise dans Home Assistant.
+      - PLC_DEVICES=
       - INTERVAL=60
       - MQTT_HOST=${MQTT_HOST}
       - MQTT_USER=${MQTT_USER}
       - MQTT_PASS=${MQTT_PASS}
-      - MQTT_PORT=${MQTT_PORT}
       - MQTT_ID=plc2mqtt
       - MQTT_TOPIC=plc2mqtt
-      - MQTT_OPTIONS="-r"
-      - PLC_INTERFACE=en0p21f6
-      - PLC_MANUFACTURER=
-      # Adresse MAC de chaque prise = nom affiché dans Home Assistant
-      - PLC_DEVICES=
-          00:11:22:33:44:01=Living room,
-          00:11:22:33:44:02=Office,
-          00:11:22:33:44:03=Bedroom
-      - TZ=Europe/Paris
+      - MQTT_OPTIONS=-r
     restart: unless-stopped

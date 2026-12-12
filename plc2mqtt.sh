@@ -253,12 +253,12 @@ needs_discovery() {
 ##################################################################
 NETWORK_ANNOUNCED=""
 
-# publish_network_discovery : appareil « Réseau CPL » et ses 3 capteurs
+# publish_network_discovery : appareil « CPL Réseau » et ses 3 capteurs
 publish_network_discovery() {
     local device topic="${MQTT_TOPIC}/network" failed=0
 
     device="$(jq -nc --arg manufacturer "${PLC_MANUFACTURER}" \
-        '{identifiers: ["plc2mqtt_network"], name: "Réseau CPL", model: "plc2mqtt"}
+        '{identifiers: ["plc2mqtt_network"], name: "CPL Réseau", model: "plc2mqtt"}
          + (if $manufacturer != "" then {manufacturer: $manufacturer} else {} end)')"
 
     # objet;nom;état (modèle Home Assistant);attributs;icône

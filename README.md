@@ -38,7 +38,7 @@ open-plc-utils does not publish releases: it is built from a pinned commit
 ## Environment Variables
 
     PLC_INTERFACE (Required -> host network interface connected to the local adapter, for instance 'eth0')
-    PLC_DEVICES (Default '' -> adapters only listed in the log)
+    PLC_DEVICES (Default '' -> adapters only listed in the log and the 'Prises inconnues' sensor)
                 Format: 'MAC=Name,MAC=Name', for instance '30:D3:2D:00:00:01=Office,30:D3:2D:00:00:02=Bedroom'
                 (';' is also accepted as separator)
     PLC_MANUFACTURER (Default '' -> manufacturer shown in Home Assistant)
@@ -55,9 +55,6 @@ open-plc-utils does not publish releases: it is built from a pinned commit
     DISCOVERY_REFRESH (Default '3600' -> discovery messages published again every hour)
     TZ (Default 'Europe/Paris')
 
-To find the MAC addresses, start the container with an empty `PLC_DEVICES`:
-every adapter detected is written to the log with its chipset and firmware.
-
 The MQTT credentials are written at startup into the `mosquitto_pub` options
 file, readable by root only, so that they do not appear in the process list.
 For this reason, `MQTT_USER` and `MQTT_PASS` must not contain spaces.
@@ -65,6 +62,30 @@ For this reason, `MQTT_USER` and `MQTT_PASS` must not contain spaces.
 For compatibility with earlier scripts, `IFACE`, `PLUGS`, `DISCOVERY_PREFIX`
 and `MQTT_PASSWORD` are accepted as aliases of `PLC_INTERFACE`, `PLC_DEVICES`,
 `HA_DISCOVERY_PREFIX` and `MQTT_PASS`.
+
+## Getting started
+
+1. Start the container with an empty `PLC_DEVICES` (as in the example below):
+   no adapter device is created in Home Assistant. Every adapter detected is
+   written to the log with its chipset and firmware, and listed in the
+   `Prises inconnues` sensor of the `Réseau CPL` device:
+
+       docker logs plc2mqtt
+       ... Adapter 30:D3:2D:A2:32:F6 (REM, QCA7420, firmware MAC-QCA7420-...) is not in PLC_DEVICES
+
+2. Give a name to each adapter in `PLC_DEVICES`, separated by commas:
+
+       - PLC_DEVICES=30:D3:2D:A2:32:F6=Office,30:D3:2D:A2:33:63=Bedroom
+
+   With the `- KEY=value` notation, the value is everything after `=`: do
+   not add quotes, they would become part of the value.
+
+3. Recreate the container (`docker compose up -d`): one device per adapter
+   appears in Home Assistant.
+
+An adapter added later to the powerline network is reported in the
+`Prises inconnues` sensor (see [Home Assistant](#home-assistant)) and in the
+log: add it to `PLC_DEVICES` the same way.
 
 ## MQTT topics
 
@@ -136,6 +157,25 @@ The sensors become `unavailable` when no status has been received for 3
 intervals, for instance when the local adapter does not answer or when the
 container is stopped.
 
+## Removing an adapter
+
+The discovery messages are retained by the MQTT broker (`MQTT_OPTIONS=-r`):
+when an adapter is removed from `PLC_DEVICES`, its entities remain in Home
+Assistant, `unavailable`, and come back after each restart of Home Assistant
+even if they are deleted there. To remove them, clear the retained messages of
+the adapter, for instance from the Mosquitto container, with an account allowed
+to publish (`<MAC>` is the MAC address without `:`, `<name>` the topic name of
+the adapter):
+
+    mosquitto_sub -h 127.0.0.1 -u <user> -P <password> --retained-only -W 3 -F '%t' \
+      -t 'homeassistant/+/+/+/config' -t 'plc2mqtt/#' 2>/dev/null \
+      | grep -E 'plc_<MAC>|plc2mqtt/<name>/' \
+      | while read -r t; do mosquitto_pub -h 127.0.0.1 -u <user> -P <password> -r -n -t "$t"; done
+
+Home Assistant deletes the entities as soon as it receives the empty discovery
+messages. Renaming an adapter does not need this: its entities are kept (see
+above).
+
 ## Health check
 
 The container is healthy while the publishing cycles succeed. Status changes
@@ -163,19 +203,17 @@ services:
     tmpfs:
       - /run
     environment:
-      PLC_INTERFACE: eth0
-      PLC_MANUFACTURER: ""
-      PLC_DEVICES: >-
-        00:11:22:33:44:01=Living room,
-        00:11:22:33:44:02=Office,
-        00:11:22:33:44:03=Bedroom
-      INTERVAL: "60"
-      MQTT_HOST: ${MQTT_HOST}
-      MQTT_USER: ${MQTT_USER}
-      MQTT_PASS: ${MQTT_PASS}
-      MQTT_ID: plc2mqtt
-      MQTT_TOPIC: plc2mqtt
-      MQTT_OPTIONS: "-r"
+      - PLC_INTERFACE=eth0
+      - PLC_MANUFACTURER=
+      # 'MAC=Name,MAC=Name', empty for the first start (see Getting started)
+      - PLC_DEVICES=
+      - INTERVAL=60
+      - MQTT_HOST=${MQTT_HOST}
+      - MQTT_USER=${MQTT_USER}
+      - MQTT_PASS=${MQTT_PASS}
+      - MQTT_ID=plc2mqtt
+      - MQTT_TOPIC=plc2mqtt
+      - MQTT_OPTIONS=-r
     restart: unless-stopped
 ```
 
