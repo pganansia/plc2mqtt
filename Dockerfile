@@ -5,7 +5,7 @@
 # Le projet ne publie pas de versions : il est épinglé sur un commit,
 # dont l'identifiant garantit le contenu exact des sources.
 ##################################################################
-FROM alpine:3.24.4 AS build
+FROM alpine:3.25.0 AS build
 
 ARG OPEN_PLC_UTILS_COMMIT=5e0295719d70058221273ac0e780fcd82e28ea0f
 
@@ -22,7 +22,7 @@ RUN git init -q \
 ##################################################################
 # Étape 2 : image finale
 ##################################################################
-FROM alpine:3.24.4
+FROM alpine:3.25.0
 
 ENV TZ=Europe/Paris
 
